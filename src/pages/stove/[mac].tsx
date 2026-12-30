@@ -63,6 +63,8 @@ const Stove: NextPage = () => {
 
   const {
     info,
+    alarmCode,
+    alarmStatusUnavailable,
     powerState,
     temperature,
     powerLevel,
@@ -179,6 +181,8 @@ const Stove: NextPage = () => {
           isPullable={!loading}
         >
           <Thermostat
+            alarmCode={alarmCode}
+            alarmStatusUnavailable={alarmStatusUnavailable}
             temperature={temperature}
             environmentTemperature={environmentTemperature}
             powerState={powerState}

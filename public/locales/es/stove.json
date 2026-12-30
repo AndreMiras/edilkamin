@@ -40,6 +40,14 @@
     "application": "Aplicación",
     "bootloader": "Bootloader"
   },
+  "activeAlarm": {
+    "title": "Informe de la nube · Alarma {{code}}",
+    "flameOut": "Se apagó la llama",
+    "unknown": "Alarma desconocida",
+    "unavailable": "Estado de la alarma en la nube no disponible.",
+    "checkPellets": "Comprueba el suministro de pellets y el panel de la estufa antes de volver a encenderla.",
+    "checkPanel": "Consulta las instrucciones en el panel de la estufa."
+  },
   "alarmHistory": {
     "label": "Historial de alarmas",
     "noAlarms": "No hay alarmas registradas",

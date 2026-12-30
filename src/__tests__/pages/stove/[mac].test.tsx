@@ -1,9 +1,10 @@
-import { waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axios from "axios";
 import { configure, DeviceInfoType, getSession } from "edilkamin";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import DeviceThermostat from "../../../components/DeviceThermostat";
 import Errors from "../../../components/Errors";
 import Stove from "../../../pages/stove/[mac]";
 import { render, screen } from "../../../test/utils";
@@ -37,15 +38,16 @@ vi.mock("axios", async () => {
 });
 
 const mockRouterPush = vi.fn();
+const mockRouter = {
+  query: { mac: "aabbccddeeff" },
+  push: mockRouterPush,
+  pathname: "/stove/[mac]",
+  route: "/stove/[mac]",
+  asPath: "/stove/aabbccddeeff",
+};
 
 vi.mock("next/router", () => ({
-  useRouter: () => ({
-    query: { mac: "aabbccddeeff" },
-    push: mockRouterPush,
-    pathname: "/stove/[mac]",
-    route: "/stove/[mac]",
-    asPath: "/stove/aabbccddeeff",
-  }),
+  useRouter: () => mockRouter,
 }));
 
 describe("Stove Page", () => {
@@ -582,6 +584,68 @@ describe("Stove Page", () => {
   });
 
   describe("Rendering and Integration", () => {
+    it("shows a Cloud alarm on both thermostats and clears it without changing history or power", async () => {
+      const info = createMockDeviceInfo(false);
+      info.status.state = {
+        operational_phase: 0,
+        sub_operational_phase: 0,
+        stove_state: 7,
+        alarm_type: 3,
+        actual_power: 0,
+      };
+      info.nvm.alarms_log = {
+        number: 1,
+        index: 0,
+        alarms: [{ type: 3, timestamp: 1704067200 }],
+      };
+      const deviceInfo = vi.fn().mockResolvedValue(info);
+      const setPower = vi.fn();
+      vi.mocked(configure, { partial: true }).mockReturnValue({
+        deviceInfo,
+        setPower,
+      });
+
+      const { rerender, user } = render(<DeviceThermostat mac={mockMac} />);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Cloud report · Alarm 3",
+      );
+      expect(screen.queryByText("Pellet Reserve Low")).not.toBeInTheDocument();
+
+      deviceInfo.mockResolvedValueOnce(createMockDeviceInfo(false));
+      rerender(<Stove />);
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Cloud alarm status unavailable.",
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(deviceInfo).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      const alarm = screen.getByRole("alert");
+      expect(alarm).toHaveTextContent("Flame went out");
+      expect(alarm).toHaveTextContent("Check the pellet supply");
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(findPowerButton()).toBeEnabled();
+
+      deviceInfo.mockResolvedValue({
+        ...info,
+        status: {
+          ...info.status,
+          state: { ...info.status.state, alarm_type: 0 },
+        },
+      });
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Alarm History" }));
+      expect(screen.getByText("Code: 3")).toBeVisible();
+      expect(deviceInfo).toHaveBeenCalledTimes(4);
+      expect(setPower).not.toHaveBeenCalled();
+    });
+
     it("should render accordion with device controls", async () => {
       const mockDeviceInfo = vi
         .fn()

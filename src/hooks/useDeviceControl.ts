@@ -7,7 +7,15 @@ import {
   OLD_API_URL,
   OperationalPhase,
 } from "edilkamin";
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { useBluetooth } from "@/context/bluetooth";
@@ -36,9 +44,10 @@ import { isNativePlatform } from "@/utils/platform";
 const getPhaseTranslationKey = (
   info: DeviceInfoType | null,
 ): string | undefined => {
-  if (!info?.status?.state) return undefined;
+  const state = info?.status?.state;
+  if (state?.operational_phase === undefined) return undefined;
 
-  const { operational_phase, sub_operational_phase } = info.status.state;
+  const { operational_phase, sub_operational_phase } = state;
 
   // Maps operational phase values to i18n translation keys
   const phaseKeys: Record<OperationalPhase, string> = {
@@ -74,8 +83,24 @@ const getPhaseTranslationKey = (
   return phaseKeys[operational_phase as OperationalPhase] ?? "phase.unknown";
 };
 
+type StatusWithTimestamp = DeviceInfoType["status"] & {
+  timestamp?: unknown;
+};
+
+const getStatusTimestamp = (info: DeviceInfoType): number | undefined => {
+  const timestamp = (info.status as StatusWithTimestamp).timestamp;
+  return typeof timestamp === "number" && Number.isFinite(timestamp)
+    ? timestamp
+    : undefined;
+};
+
+const isValidAlarmCode = (code: unknown): code is number =>
+  typeof code === "number" && Number.isInteger(code) && code >= 0;
+
 export interface DeviceControlState {
   info: DeviceInfoType | null;
+  alarmCode: number | undefined;
+  alarmStatusUnavailable: boolean;
   powerState: boolean;
   temperature: number;
   powerLevel: number;
@@ -119,6 +144,40 @@ export function useDeviceControl(
   const { withRetry } = useTokenRefresh();
   const { connectionMode, bleDeviceId, isConnected } = useBluetooth();
   const { isOnline, reportOnline, reportOffline } = useNetwork();
+  const isBleMode = connectionMode === "ble" && isConnected && !!bleDeviceId;
+
+  const cloudSource = useMemo(
+    () => (mac && token && !isBleMode ? { mac, connectionMode } : null),
+    [mac, token, connectionMode, isBleMode],
+  );
+  type CloudSource = NonNullable<typeof cloudSource>;
+  const [alarmReport, setAlarmReport] = useState<{
+    source: CloudSource;
+    code: number;
+  }>();
+  const cloudReads = useRef<{
+    source: CloudSource;
+    started: number;
+    latestSnapshotRequest: number;
+    latestSnapshotTimestamp: number | undefined;
+    latestAlarmRequest: number;
+  } | null>(null);
+
+  // Invalidate in-flight reads when the current stove, session, or mode changes.
+  useLayoutEffect(() => {
+    if (!cloudSource) return;
+
+    cloudReads.current = {
+      source: cloudSource,
+      started: 0,
+      latestSnapshotRequest: 0,
+      latestSnapshotTimestamp: undefined,
+      latestAlarmRequest: 0,
+    };
+    return () => {
+      cloudReads.current = null;
+    };
+  }, [cloudSource]);
 
   const baseUrl = isNativePlatform()
     ? process.env.NEXT_PUBLIC_USE_LEGACY_API === "true"
@@ -139,10 +198,48 @@ export function useDeviceControl(
   } = api;
 
   const fetchDeviceInfo = useCallback(async () => {
-    if (!mac || !token) return;
+    const reads = cloudReads.current;
+    if (!cloudSource || !token || reads?.source !== cloudSource) return;
 
+    const { mac, connectionMode } = cloudSource;
+    const request = ++reads.started;
     try {
       const data = await withRetry(token, (t) => deviceInfo(t, mac));
+      if (cloudReads.current !== reads) return;
+
+      const statusTimestamp = getStatusTimestamp(data);
+      if (
+        statusTimestamp !== undefined &&
+        reads.latestSnapshotTimestamp !== undefined &&
+        statusTimestamp < reads.latestSnapshotTimestamp
+      ) {
+        reportOnline();
+        return;
+      }
+
+      const code = data.status.state?.alarm_type;
+      // An incomplete snapshot does not supersede an explicit alarm code.
+      // A stale clear, however, must not hide a newer incomplete read.
+      if (
+        connectionMode === "cloud" &&
+        request > reads.latestAlarmRequest &&
+        isValidAlarmCode(code) &&
+        (code > 0 || request > reads.latestSnapshotRequest)
+      ) {
+        reads.latestAlarmRequest = request;
+        setAlarmReport({ source: cloudSource, code });
+      }
+
+      if (request <= reads.latestSnapshotRequest) return;
+
+      if (!isValidAlarmCode(code)) {
+        setAlarmReport((current) =>
+          current?.source === cloudSource && current.code > 0
+            ? current
+            : undefined,
+        );
+      }
+
       setInfo(data);
       setPowerState(data.status.commands.power);
       setTemperature(data.nvm.user_parameters.enviroment_1_temperature);
@@ -151,11 +248,27 @@ export function useDeviceControl(
       setFan1SpeedState(data.nvm.user_parameters.fan_1_ventilation);
       setFan2SpeedState(data.nvm.user_parameters.fan_2_ventilation);
       setFan3SpeedState(data.nvm.user_parameters.fan_3_ventilation);
+      reads.latestSnapshotRequest = request;
+      if (statusTimestamp !== undefined) {
+        reads.latestSnapshotTimestamp = statusTimestamp;
+      }
       setLastUpdated(new Date());
       setLoading(false);
       // Successfully fetched - we're online
       reportOnline();
     } catch (error: unknown) {
+      if (
+        cloudReads.current !== reads ||
+        request <= reads.latestSnapshotRequest
+      ) {
+        return;
+      }
+
+      setAlarmReport((current) =>
+        current?.source === cloudSource && current.code > 0
+          ? current
+          : undefined,
+      );
       console.error(error);
       setLoading(false);
 
@@ -192,7 +305,7 @@ export function useDeviceControl(
       }
     }
   }, [
-    mac,
+    cloudSource,
     token,
     withRetry,
     deviceInfo,
@@ -235,12 +348,9 @@ export function useDeviceControl(
   useEffect(() => {
     if (!mac) return;
 
-    // Choose fetch function and interval based on mode
-    const isBleMode = connectionMode === "ble" && isConnected && bleDeviceId;
     const fetchFn = isBleMode ? fetchDeviceInfoBle : fetchDeviceInfo;
     const pollInterval = isBleMode ? 30 * 1000 : 10 * 1000; // 30s BLE, 10s Cloud
 
-    // Skip if in BLE mode but not connected, or Cloud mode without token or offline
     if (isBleMode) {
       fetchFn();
     } else if (token && isOnline) {
@@ -272,31 +382,15 @@ export function useDeviceControl(
       clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [
-    mac,
-    token,
-    connectionMode,
-    isConnected,
-    bleDeviceId,
-    fetchDeviceInfo,
-    fetchDeviceInfoBle,
-    isOnline,
-  ]);
+  }, [mac, token, isBleMode, fetchDeviceInfo, fetchDeviceInfoBle, isOnline]);
 
   const refreshDeviceInfo = useCallback(async () => {
-    const isBleMode = connectionMode === "ble" && isConnected && bleDeviceId;
     if (isBleMode) {
       await fetchDeviceInfoBle();
     } else {
       await fetchDeviceInfo();
     }
-  }, [
-    connectionMode,
-    isConnected,
-    bleDeviceId,
-    fetchDeviceInfo,
-    fetchDeviceInfoBle,
-  ]);
+  }, [isBleMode, fetchDeviceInfo, fetchDeviceInfoBle]);
 
   const onPowerChange = async (value: number) => {
     const previousState = powerState;
@@ -407,8 +501,16 @@ export function useDeviceControl(
     }
   };
 
+  const reportedAlarmCode =
+    alarmReport?.source === cloudSource ? alarmReport.code : undefined;
+
   return {
     info,
+    alarmCode: reportedAlarmCode === 0 ? undefined : reportedAlarmCode,
+    alarmStatusUnavailable:
+      cloudSource?.connectionMode === "cloud" &&
+      !loading &&
+      reportedAlarmCode === undefined,
     powerState,
     temperature,
     powerLevel,

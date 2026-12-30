@@ -96,17 +96,25 @@ describe("Thermostat", () => {
     expect(onPowerChange).toHaveBeenCalledWith(1);
   });
 
-  it("should call onPowerChange with 0 when power button is clicked while on", async () => {
+  it.each([
+    [4, "Ignition failure"],
+    [99, "Unknown alarm"],
+  ])("shows alarm %i while keeping shutdown available", async (code, label) => {
     const onPowerChange = vi.fn();
     const user = userEvent.setup();
 
     render(
       <Thermostat
         {...defaultProps}
+        alarmCode={code}
         powerState={true}
         onPowerChange={onPowerChange}
       />,
     );
+
+    const alarm = screen.getByRole("alert");
+    expect(alarm).toHaveTextContent(`Cloud report · Alarm ${code}`);
+    expect(alarm).toHaveTextContent(label);
 
     const powerButton = screen.getByRole("button", { name: /on/i });
     await user.click(powerButton);

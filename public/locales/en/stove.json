@@ -39,6 +39,14 @@
     "application": "Application",
     "bootloader": "Bootloader"
   },
+  "activeAlarm": {
+    "title": "Cloud report · Alarm {{code}}",
+    "flameOut": "Flame went out",
+    "unknown": "Unknown alarm",
+    "unavailable": "Cloud alarm status unavailable.",
+    "checkPellets": "Check the pellet supply and the stove panel before restarting.",
+    "checkPanel": "Check the stove panel for instructions."
+  },
   "alarmHistory": {
     "label": "Alarm History",
     "noAlarms": "No alarms recorded",

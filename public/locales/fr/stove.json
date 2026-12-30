@@ -40,6 +40,14 @@
     "application": "Application",
     "bootloader": "Bootloader"
   },
+  "activeAlarm": {
+    "title": "Relevé Cloud · Alarme {{code}}",
+    "flameOut": "Flamme éteinte",
+    "unknown": "Alarme inconnue",
+    "unavailable": "État de l’alarme Cloud indisponible.",
+    "checkPellets": "Vérifiez l’alimentation en granulés et le panneau du poêle avant de le rallumer.",
+    "checkPanel": "Consultez les instructions sur le panneau du poêle."
+  },
   "alarmHistory": {
     "label": "Historique des alarmes",
     "noAlarms": "Aucune alarme enregistrée",

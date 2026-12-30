@@ -42,6 +42,7 @@ export function createMockDeviceInfo(
 
   return {
     status: {
+      state: { alarm_type: 0 },
       commands: {
         power,
       },

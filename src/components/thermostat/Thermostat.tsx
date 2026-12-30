@@ -1,6 +1,9 @@
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { AlarmCode } from "edilkamin";
 import { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 import { COLORS } from "../../utils/colors";
 import PelletWarning from "../PelletWarning";
@@ -8,6 +11,8 @@ import PowerLevelControl from "../PowerLevelControl";
 import { MAX_TEMP, MIN_TEMP, TEMP_STEP } from "./constants";
 
 interface ThermostatProps {
+  alarmCode?: number;
+  alarmStatusUnavailable?: boolean;
   temperature: number;
   environmentTemperature?: number;
   powerState: boolean;
@@ -24,6 +29,8 @@ interface ThermostatProps {
 }
 
 const Thermostat = ({
+  alarmCode,
+  alarmStatusUnavailable,
   temperature,
   environmentTemperature,
   powerState,
@@ -39,12 +46,46 @@ const Thermostat = ({
   phaseKey,
 }: ThermostatProps) => {
   const { t } = useTranslation("stove");
+  const flameWentOut = alarmCode === AlarmCode.END_PELLET;
 
   return (
     <div
       className={`flex flex-col items-center justify-center p-4 touch-manipulation ${loading ? "opacity-50 pointer-events-none" : ""}`}
     >
       <div className="w-full max-w-[340px] bg-card text-card-foreground rounded-3xl p-8 shadow-[0_10px_40px_rgba(0,0,0,0.1)]">
+        {alarmCode !== undefined && (
+          <Alert
+            className="mb-4 border-red-700 [&>svg]:text-red-700 dark:border-red-400 dark:[&>svg]:text-red-400"
+            aria-atomic="true"
+          >
+            <FontAwesomeIcon icon="triangle-exclamation" />
+            <AlertTitle>
+              {t("activeAlarm.title", { code: alarmCode })}
+            </AlertTitle>
+            <AlertDescription>
+              <p className="font-semibold">
+                {flameWentOut
+                  ? t("activeAlarm.flameOut")
+                  : t([
+                      `alarmHistory.alarms.${alarmCode}`,
+                      "activeAlarm.unknown",
+                    ])}
+              </p>
+              <p className="mt-1">
+                {t(
+                  flameWentOut
+                    ? "activeAlarm.checkPellets"
+                    : "activeAlarm.checkPanel",
+                )}
+              </p>
+            </AlertDescription>
+          </Alert>
+        )}
+        {alarmStatusUnavailable && (
+          <p role="status" className="mb-4 text-sm text-muted-foreground">
+            {t("activeAlarm.unavailable")}
+          </p>
+        )}
         {isPelletInReserve && pelletAutonomyTime !== undefined && (
           <PelletWarning autonomyTime={pelletAutonomyTime} />
         )}

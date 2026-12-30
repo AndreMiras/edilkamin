@@ -19,6 +19,8 @@ const DeviceThermostat = ({ mac }: DeviceThermostatProps) => {
   const { connectionMode } = useBluetooth();
 
   const {
+    alarmCode,
+    alarmStatusUnavailable,
     powerState,
     temperature,
     powerLevel,
@@ -65,6 +67,8 @@ const DeviceThermostat = ({ mac }: DeviceThermostatProps) => {
   return (
     <div className="flex flex-col">
       <Thermostat
+        alarmCode={alarmCode}
+        alarmStatusUnavailable={alarmStatusUnavailable}
         temperature={temperature}
         environmentTemperature={environmentTemperature}
         powerState={powerState}

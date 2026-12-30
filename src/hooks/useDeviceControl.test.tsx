@@ -9,17 +9,16 @@ import { act, ReactNode } from "react";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BluetoothProvider } from "../context/bluetooth";
+import { BluetoothProvider, useBluetooth } from "../context/bluetooth";
 import { ErrorContextProvider } from "../context/error";
 import { TokenContextProvider } from "../context/token";
 import i18n from "../i18n";
 import { useDeviceControl } from "./useDeviceControl";
 
 // Mock next/router
+const mockRouter = { push: vi.fn() };
 vi.mock("next/router", () => ({
-  useRouter: () => ({
-    push: vi.fn(),
-  }),
+  useRouter: () => mockRouter,
 }));
 
 // Mock edilkamin library with required constants and enums
@@ -228,6 +227,164 @@ describe("useDeviceControl", () => {
     });
   });
 
+  describe("alarmCode", () => {
+    const reportAlarm = (code: number) => ({
+      ...mockDeviceData,
+      status: {
+        ...mockDeviceData.status,
+        state: { ...mockDeviceData.status.state, alarm_type: code },
+      },
+    });
+
+    it("keeps the last explicit alarm through missing data and rejects a late snapshot after it clears", async () => {
+      const slowRead = Promise.withResolvers<typeof mockDeviceData>();
+      const staleReport = reportAlarm(3);
+      staleReport.status.commands = { power: false };
+      const clearReport = reportAlarm(0);
+      mockDeviceInfo
+        .mockResolvedValueOnce(reportAlarm(3))
+        .mockReturnValueOnce(slowRead.promise)
+        .mockResolvedValueOnce(mockDeviceData)
+        .mockResolvedValue(clearReport);
+      const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.alarmCode).toBe(3));
+
+      act(() => {
+        void result.current.refreshDeviceInfo();
+      });
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarmCode).toBe(3);
+      expect(result.current.alarmStatusUnavailable).toBe(false);
+
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarmCode).toBeUndefined();
+      expect(result.current.alarmStatusUnavailable).toBe(false);
+      await act(async () => slowRead.resolve(staleReport));
+      expect(result.current.alarmCode).toBeUndefined();
+      expect(result.current.info).toBe(clearReport);
+      expect(result.current.powerState).toBe(true);
+    });
+
+    it("accepts an explicit alarm without replacing a newer snapshot that omitted the code", async () => {
+      const slowRead = Promise.withResolvers<typeof mockDeviceData>();
+      mockDeviceInfo
+        .mockReturnValueOnce(slowRead.promise)
+        .mockResolvedValue(mockDeviceData);
+      const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
+        wrapper,
+      });
+      await waitFor(() => expect(mockDeviceInfo).toHaveBeenCalledTimes(1));
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarmStatusUnavailable).toBe(true);
+
+      await act(async () => slowRead.resolve(reportAlarm(3)));
+      expect(result.current.alarmCode).toBe(3);
+      expect(result.current.alarmStatusUnavailable).toBe(false);
+      expect(result.current.info).toBe(mockDeviceData);
+    });
+
+    it("reports unavailable when a later read is incomplete or fails after a clear", async () => {
+      const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      mockDeviceInfo
+        .mockResolvedValueOnce(reportAlarm(0))
+        .mockResolvedValueOnce(mockDeviceData)
+        .mockRejectedValueOnce(new Error("network error"))
+        .mockResolvedValueOnce(reportAlarm(0));
+      const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.alarmStatusUnavailable).toBe(false);
+
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarmCode).toBeUndefined();
+      expect(result.current.alarmStatusUnavailable).toBe(true);
+
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarmCode).toBeUndefined();
+      expect(result.current.alarmStatusUnavailable).toBe(true);
+
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarmStatusUnavailable).toBe(false);
+      consoleError.mockRestore();
+    });
+
+    it("does not let an older clear hide a newer incomplete read", async () => {
+      const slowClear = Promise.withResolvers<typeof mockDeviceData>();
+      mockDeviceInfo
+        .mockReturnValueOnce(slowClear.promise)
+        .mockResolvedValueOnce(mockDeviceData);
+      const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
+        wrapper,
+      });
+      await waitFor(() => expect(mockDeviceInfo).toHaveBeenCalledTimes(1));
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarmStatusUnavailable).toBe(true);
+
+      await act(async () => slowClear.resolve(reportAlarm(0)));
+      expect(result.current.alarmCode).toBeUndefined();
+      expect(result.current.alarmStatusUnavailable).toBe(true);
+    });
+
+    it("ignores a later request carrying an older device snapshot", async () => {
+      const newerSnapshot = {
+        ...reportAlarm(3),
+        status: {
+          ...reportAlarm(3).status,
+          timestamp: 2_000,
+        },
+      };
+      const olderSnapshot = {
+        ...reportAlarm(0),
+        status: {
+          ...reportAlarm(0).status,
+          commands: { power: false },
+          timestamp: 1_000,
+        },
+      };
+      mockDeviceInfo
+        .mockResolvedValueOnce(newerSnapshot)
+        .mockResolvedValueOnce(olderSnapshot);
+      const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.alarmCode).toBe(3));
+
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarmCode).toBe(3);
+      expect(result.current.powerState).toBe(true);
+      expect(result.current.info).toBe(newerSnapshot);
+    });
+
+    it("ignores an old stove's report and hides the Cloud alarm in Bluetooth mode", async () => {
+      const oldStove = Promise.withResolvers<typeof mockDeviceData>();
+      mockDeviceInfo
+        .mockReturnValueOnce(oldStove.promise)
+        .mockResolvedValue(reportAlarm(4));
+      const { result, rerender } = renderHook(
+        (mac: string) => ({
+          device: useDeviceControl(mac),
+          bluetooth: useBluetooth(),
+        }),
+        { wrapper, initialProps: "ABC123456789" },
+      );
+      await waitFor(() => expect(mockDeviceInfo).toHaveBeenCalledTimes(1));
+      rerender("112233445566");
+      await waitFor(() => expect(result.current.device.alarmCode).toBe(4));
+      await act(async () => oldStove.resolve(reportAlarm(3)));
+      expect(result.current.device.alarmCode).toBe(4);
+      expect(result.current.device.info?.status.state.alarm_type).toBe(4);
+
+      await act(async () => result.current.bluetooth.setConnectionMode("ble"));
+      expect(result.current.device.alarmCode).toBeUndefined();
+      expect(result.current.device.alarmStatusUnavailable).toBe(false);
+    });
+  });
+
   describe("event listeners and cleanup", () => {
     it("should add visibility change event listener on mount", async () => {
       const addEventListenerSpy = vi.spyOn(document, "addEventListener");
@@ -413,24 +570,27 @@ describe("useDeviceControl", () => {
       expect(result.current.phaseKey).toBe("phase.finalCleaning");
     });
 
-    it("should return undefined when state is not available", async () => {
-      mockDeviceInfo.mockResolvedValue({
-        ...mockDeviceData,
-        status: {
-          ...mockDeviceData.status,
-          state: undefined,
-        },
-      });
+    it.each([undefined, { alarm_type: 0 }])(
+      "should return undefined when the operating phase is missing from %j",
+      async (state) => {
+        mockDeviceInfo.mockResolvedValue({
+          ...mockDeviceData,
+          status: {
+            ...mockDeviceData.status,
+            state,
+          },
+        });
 
-      const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
-        wrapper,
-      });
+        const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
+          wrapper,
+        });
 
-      await waitFor(() => {
-        expect(result.current.loading).toBe(false);
-      });
+        await waitFor(() => {
+          expect(result.current.loading).toBe(false);
+        });
 
-      expect(result.current.phaseKey).toBeUndefined();
-    });
+        expect(result.current.phaseKey).toBeUndefined();
+      },
+    );
   });
 });
