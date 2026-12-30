@@ -36,6 +36,38 @@ describe("Thermostat", () => {
     expect(screen.getByText("Heating")).toBeInTheDocument();
   });
 
+  it.each([
+    [4, "Ignition failure"],
+    [99, "Unknown alarm"],
+  ])(
+    "shows alarm %i separately from low reserve and still allows shutdown",
+    async (code, description) => {
+      const onPowerChange = vi.fn();
+      const { user } = render(
+        <Thermostat
+          {...defaultProps}
+          powerState
+          onPowerChange={onPowerChange}
+          alarm={{
+            code,
+            stale: false,
+            onRefresh: vi.fn(),
+            history: "#alarm-history",
+          }}
+          isPelletInReserve
+          pelletAutonomyTime={40}
+        />,
+      );
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(`Alarm ${code}`);
+      expect(alert).toHaveTextContent(description);
+      expect(alert).not.toHaveTextContent("pellet supply");
+      expect(screen.getByText("Pellet Reserve Low")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "ON" }));
+      expect(onPowerChange).toHaveBeenCalledWith(0);
+    },
+  );
+
   describe("phaseKey display", () => {
     it("should display phase text when phaseKey is provided", () => {
       render(

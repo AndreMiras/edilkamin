@@ -1,3 +1,5 @@
+import type { AlarmEntryType, DeviceInfoType } from "edilkamin";
+
 /**
  * Mock DeviceInfoType factory for E2E tests.
  * Reuses the pattern from src/__tests__/pages/stove/[mac].test.tsx
@@ -5,6 +7,8 @@
 
 export interface MockDeviceInfoOptions {
   power?: boolean;
+  state?: Partial<DeviceInfoType["status"]["state"]>;
+  alarms?: AlarmEntryType[];
   temperature?: number;
   isAuto?: boolean;
   environmentTemp?: number;
@@ -25,6 +29,8 @@ export function createMockDeviceInfo(
 ): object {
   const {
     power = true,
+    state = { operational_phase: power ? 2 : 0, alarm_type: 0 },
+    alarms = [],
     temperature = 22,
     isAuto = true,
     environmentTemp = 20,
@@ -42,6 +48,7 @@ export function createMockDeviceInfo(
 
   return {
     status: {
+      state,
       commands: {
         power,
       },
@@ -62,6 +69,7 @@ export function createMockDeviceInfo(
       },
     },
     nvm: {
+      alarms_log: { alarms, number: alarms.length, index: 0 },
       chrono: {
         comfort_temperature: 22,
         economy_temperature: 18,

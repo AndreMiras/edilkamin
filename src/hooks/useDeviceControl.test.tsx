@@ -9,18 +9,17 @@ import { act, ReactNode } from "react";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BluetoothProvider } from "../context/bluetooth";
+import { BluetoothProvider, useBluetooth } from "../context/bluetooth";
 import { ErrorContextProvider } from "../context/error";
 import { TokenContextProvider } from "../context/token";
 import i18n from "../i18n";
 import { useDeviceControl } from "./useDeviceControl";
 
 // Mock next/router
-vi.mock("next/router", () => ({
-  useRouter: () => ({
-    push: vi.fn(),
-  }),
-}));
+vi.mock("next/router", () => {
+  const router = { push: vi.fn() };
+  return { useRouter: () => router };
+});
 
 // Mock edilkamin library with required constants and enums
 vi.mock("edilkamin", () => ({
@@ -63,6 +62,7 @@ vi.mock("../utils/bluetooth", () => ({
   readTemperature: vi.fn(),
   readPowerLevel: vi.fn(),
   readFan1Speed: vi.fn(),
+  readAutoMode: vi.fn(),
   setPower: vi.fn(),
   setTemperature: vi.fn(),
   setPowerLevel: vi.fn(),
@@ -110,6 +110,15 @@ const mockDeviceData = {
   },
 };
 
+const offWithAlarm = {
+  ...mockDeviceData,
+  status: {
+    ...mockDeviceData.status,
+    commands: { power: false },
+    state: { operational_phase: 0, stove_state: 7, alarm_type: 3 },
+  },
+};
+
 describe("useDeviceControl", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -125,6 +134,8 @@ describe("useDeviceControl", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
     localStorage.clear();
   });
 
@@ -226,6 +237,115 @@ describe("useDeviceControl", () => {
 
       expect(typeof result.current.refreshDeviceInfo).toBe("function");
     });
+  });
+
+  describe("active alarms", () => {
+    it("requires a fresh clear code after a missing or stale report", async () => {
+      const clear = { ...offWithAlarm.status.state, alarm_type: 0 };
+      mockDeviceInfo
+        .mockResolvedValueOnce(offWithAlarm)
+        .mockResolvedValueOnce(mockDeviceData)
+        .mockResolvedValueOnce({
+          ...offWithAlarm,
+          status: {
+            ...offWithAlarm.status,
+            state: clear,
+            timestamp: Date.now() - 60_000,
+          },
+        })
+        .mockResolvedValue({
+          ...offWithAlarm,
+          status: { ...offWithAlarm.status, state: clear },
+        });
+      const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
+        wrapper,
+      });
+      await waitFor(() =>
+        expect(result.current.alarm).toEqual({ code: 3, stale: false }),
+      );
+
+      await act(() => result.current.onPowerChange(1));
+      expect(mockSetPower).not.toHaveBeenCalled();
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarm).toEqual({ code: 3, stale: true });
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarm).toEqual({ code: 3, stale: true });
+      await act(() => result.current.refreshDeviceInfo());
+      expect(result.current.alarm).toBeUndefined();
+      expect(result.current.alarmUnavailable).toBe(false);
+    });
+
+    it("labels the last alarm as stale after polling stops", async () => {
+      vi.useFakeTimers();
+      Object.defineProperty(document, "visibilityState", { value: "hidden" });
+      mockDeviceInfo.mockResolvedValue(offWithAlarm);
+      const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
+        wrapper,
+      });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(result.current.alarm).toEqual({ code: 3, stale: false });
+
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      expect(result.current.alarm).toEqual({ code: 3, stale: true });
+    });
+
+    it("does not present an outstanding Cloud read as a Bluetooth alarm", async () => {
+      const pending = Promise.withResolvers<typeof offWithAlarm>();
+      mockDeviceInfo
+        .mockResolvedValueOnce(offWithAlarm)
+        .mockReturnValue(pending.promise);
+      const { result } = renderHook(
+        () => ({
+          device: useDeviceControl("ABC123456789"),
+          bluetooth: useBluetooth(),
+        }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.device.alarm?.code).toBe(3));
+      act(() => result.current.bluetooth.setBleDeviceId("test-ble"));
+      await act(async () => {
+        result.current.bluetooth.setConnectionMode("ble");
+        await result.current.bluetooth.connect();
+      });
+      await act(async () => pending.resolve(offWithAlarm));
+      expect(result.current.device.alarm).toBeUndefined();
+      expect(result.current.device.phaseKey).toBeUndefined();
+    });
+  });
+
+  it("keeps a newer power report when a slow command times out and refreshes without retrying", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const command = Promise.withResolvers<void>();
+    const refresh = Promise.withResolvers<typeof mockDeviceData>();
+    mockSetPower.mockReturnValueOnce(command.promise);
+    mockDeviceInfo
+      .mockResolvedValueOnce({
+        ...mockDeviceData,
+        status: { ...mockDeviceData.status, commands: { power: false } },
+      })
+      .mockResolvedValueOnce(mockDeviceData)
+      .mockReturnValue(refresh.promise);
+    const { result } = renderHook(() => useDeviceControl("ABC123456789"), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let update: Promise<void>;
+    act(() => {
+      update = result.current.onPowerChange(1);
+    });
+    await act(() => result.current.refreshDeviceInfo());
+    await act(() => result.current.onPowerChange(1));
+    await act(async () =>
+      command.reject(new Error("HTTP 504: Gateway Timeout")),
+    );
+    expect(mockDeviceInfo).toHaveBeenCalledTimes(3);
+    expect(result.current.powerState).toBe(true);
+    await act(async () => {
+      refresh.resolve(mockDeviceData);
+      await update;
+    });
+    expect(result.current.powerPending).toBe(false);
+    expect(mockSetPower).toHaveBeenCalledTimes(1);
   });
 
   describe("event listeners and cleanup", () => {
@@ -431,6 +551,8 @@ describe("useDeviceControl", () => {
       });
 
       expect(result.current.phaseKey).toBeUndefined();
+      expect(result.current.alarmUnavailable).toBe(true);
+      expect(result.current.alarm).toBeUndefined();
     });
   });
 });

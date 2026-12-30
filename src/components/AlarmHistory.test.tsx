@@ -1,30 +1,8 @@
-import { render, screen } from "@testing-library/react";
 import { DeviceInfoType } from "edilkamin";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
+import { render, screen } from "../test/utils";
 import AlarmHistory from "./AlarmHistory";
-
-// Mock react-i18next
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
-    t: (key: string, params?: Record<string, unknown>) => {
-      const translations: Record<string, string> = {
-        "alarmHistory.noAlarms": "No alarms recorded",
-        "alarmHistory.code": "Code",
-        "alarmHistory.alarms.1": "Flue/chimney blockage",
-        "alarmHistory.alarms.3": "Pellet tank empty",
-        "alarmHistory.alarms.21": "Power outage detected",
-      };
-      if (key === "alarmHistory.totalCount" && params) {
-        return `${params.count} alarm(s) recorded`;
-      }
-      return translations[key] || key;
-    },
-    i18n: {
-      language: "en",
-    },
-  }),
-}));
 
 describe("AlarmHistory", () => {
   const baseInfo: DeviceInfoType = {
@@ -93,7 +71,7 @@ describe("AlarmHistory", () => {
           number: 2,
           index: 1,
           alarms: [
-            { type: 3, timestamp: 1704067200 }, // 2024-01-01 00:00:00 UTC - Pellet tank empty
+            { type: 3, timestamp: 1704067200 }, // 2024-01-01 00:00:00 UTC - Flame went out
             { type: 1, timestamp: 1704153600 }, // 2024-01-02 00:00:00 UTC - Flue blockage
           ],
         },
@@ -104,7 +82,7 @@ describe("AlarmHistory", () => {
 
     expect(screen.getByText("2 alarm(s) recorded")).toBeInTheDocument();
     expect(screen.getByText("Flue/chimney blockage")).toBeInTheDocument();
-    expect(screen.getByText("Pellet tank empty")).toBeInTheDocument();
+    expect(screen.getByText("Flame went out")).toBeInTheDocument();
   });
 
   it("filters out NONE (type 0) alarms", () => {
@@ -117,7 +95,7 @@ describe("AlarmHistory", () => {
           index: 1,
           alarms: [
             { type: 0, timestamp: 1704067200 }, // NONE alarm - should be filtered
-            { type: 3, timestamp: 1704153600 }, // Pellet tank empty
+            { type: 3, timestamp: 1704153600 }, // Flame went out
           ],
         },
       },
@@ -125,7 +103,7 @@ describe("AlarmHistory", () => {
 
     render(<AlarmHistory info={infoWithNoneAlarm} />);
 
-    expect(screen.getByText("Pellet tank empty")).toBeInTheDocument();
+    expect(screen.getByText("Flame went out")).toBeInTheDocument();
     // Should show only 1 alarm visually (the non-NONE one)
     expect(screen.queryAllByText(/Code:/)).toHaveLength(1);
   });
@@ -139,7 +117,7 @@ describe("AlarmHistory", () => {
           number: 2,
           index: 1,
           alarms: [
-            { type: 3, timestamp: 1704067200 }, // Older - Pellet tank empty
+            { type: 3, timestamp: 1704067200 }, // Older - Flame went out
             { type: 1, timestamp: 1704153600 }, // Newer - Flue blockage
           ],
         },
@@ -194,7 +172,7 @@ describe("AlarmHistory", () => {
 
     render(<AlarmHistory info={infoWithZeroTimestamp} />);
 
-    expect(screen.getByText("Pellet tank empty")).toBeInTheDocument();
+    expect(screen.getByText("Flame went out")).toBeInTheDocument();
     expect(screen.getByText("-")).toBeInTheDocument(); // Timestamp should show "-"
   });
 
@@ -213,8 +191,7 @@ describe("AlarmHistory", () => {
 
     render(<AlarmHistory info={infoWithUnknownAlarm} />);
 
-    // Should show unknown alarm with code 99
-    // The alarm code appears in both the description (as key) and the code display
-    expect(screen.getAllByText(/99/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Unknown alarm")).toBeInTheDocument();
+    expect(screen.getByText("Code: 99")).toBeInTheDocument();
   });
 });

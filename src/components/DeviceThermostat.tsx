@@ -20,6 +20,11 @@ const DeviceThermostat = ({ mac }: DeviceThermostatProps) => {
 
   const {
     powerState,
+    powerPending,
+    alarm,
+    alarmUnavailable,
+    phaseKey,
+    refreshDeviceInfo,
     temperature,
     powerLevel,
     isAuto,
@@ -68,6 +73,16 @@ const DeviceThermostat = ({ mac }: DeviceThermostatProps) => {
         temperature={temperature}
         environmentTemperature={environmentTemperature}
         powerState={powerState}
+        powerPending={powerPending}
+        alarmUnavailable={alarmUnavailable}
+        phaseKey={phaseKey}
+        alarm={
+          alarm && {
+            ...alarm,
+            onRefresh: refreshDeviceInfo,
+            history: `/stove/${mac}#alarm-history`,
+          }
+        }
         loading={loading}
         onTemperatureChange={onTemperatureChange}
         onPowerChange={onPowerChange}

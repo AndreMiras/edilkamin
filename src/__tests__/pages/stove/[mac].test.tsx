@@ -38,14 +38,16 @@ vi.mock("axios", async () => {
 
 const mockRouterPush = vi.fn();
 
+const mockRouter = {
+  query: { mac: "aabbccddeeff" },
+  push: mockRouterPush,
+  pathname: "/stove/[mac]",
+  route: "/stove/[mac]",
+  asPath: "/stove/aabbccddeeff",
+};
+
 vi.mock("next/router", () => ({
-  useRouter: () => ({
-    query: { mac: "aabbccddeeff" },
-    push: mockRouterPush,
-    pathname: "/stove/[mac]",
-    route: "/stove/[mac]",
-    asPath: "/stove/aabbccddeeff",
-  }),
+  useRouter: () => mockRouter,
 }));
 
 describe("Stove Page", () => {
@@ -308,6 +310,51 @@ describe("Stove Page", () => {
   });
 
   describe("Power Control", () => {
+    it("replaces start with a read-only refresh until the active alarm clears, retaining history", async () => {
+      const info = createMockDeviceInfo(false);
+      info.status.state = {
+        operational_phase: 0,
+        sub_operational_phase: 0,
+        actual_power: 0,
+        stove_state: 7,
+        alarm_type: 3,
+      };
+      info.nvm.alarms_log = {
+        number: 1,
+        index: 0,
+        alarms: [{ type: 3, timestamp: 1704067200 }],
+      };
+      const deviceInfo = vi.fn().mockResolvedValue(info);
+      const setPower = vi.fn();
+      vi.mocked(configure, { partial: true }).mockReturnValue({
+        deviceInfo,
+        setPower,
+      });
+      const { user } = render(<Stove />);
+
+      const alarm = await screen.findByRole("alert");
+      expect(alarm).toHaveTextContent("Off · Alarm 3");
+      expect(alarm).toHaveTextContent("Flame went out");
+      expect(alarm).toHaveTextContent("Check the pellet supply");
+      expect(findPowerButton()).toBeUndefined();
+      expect(screen.queryByText("Pellet Reserve Low")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "View history" }));
+      expect(await screen.findByText("Code: 3")).toBeVisible();
+      deviceInfo.mockResolvedValue({
+        ...info,
+        status: {
+          ...info.status,
+          state: { ...info.status.state, alarm_type: 0 },
+        },
+      });
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(findPowerButton()).toBeEnabled();
+      expect(screen.getByText("Code: 3")).toBeVisible();
+      expect(setPower).not.toHaveBeenCalled();
+    });
+
     it("should update power state optimistically before API call", async () => {
       const user = userEvent.setup();
       const mockDeviceInfo = vi
@@ -336,6 +383,7 @@ describe("Stove Page", () => {
 
       // State should update immediately (optimistic)
       expect(mockSetPower).toHaveBeenCalledWith(mockToken, mockMac, 1);
+      expect(screen.getByRole("button", { name: "ON" })).toBeDisabled();
     });
 
     it("should call setPower API with correct parameters", async () => {
@@ -396,11 +444,11 @@ describe("Stove Page", () => {
       const powerButton = findPowerButton();
       await user.click(powerButton!);
 
-      // Should show error (rollback happens, but closure captures old value)
-      expect(await screen.findByRole("alert")).toBeInTheDocument();
-      expect(
-        screen.getByText(/power.*update.*failed/i, { exact: false }),
-      ).toBeInTheDocument();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Power change not confirmed",
+      );
+      expect(screen.getByRole("button", { name: "OFF" })).toBeEnabled();
+      expect(mockSetPower).toHaveBeenCalledTimes(1);
     });
 
     it("should add error to context on power update failure", async () => {

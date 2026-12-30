@@ -13,6 +13,7 @@ export interface MockApiOptions {
   unauthorized?: boolean;
   /** Return error for specific operations */
   failOperations?: Array<"power" | "temperature" | "auto" | "fan">;
+  failureStatus?: number;
 }
 
 /**
@@ -97,10 +98,13 @@ export async function setupApiMocks(
     // The edilkamin library uses PUT for mqtt/command endpoint
     if (method === "PUT" || method === "POST") {
       // Check if this operation should fail
-      const shouldFail = shouldFailOperation(url, options.failOperations);
+      const operation = url.endsWith("/mqtt/command")
+        ? (route.request().postDataJSON()?.name ?? url)
+        : url;
+      const shouldFail = shouldFailOperation(operation, options.failOperations);
       if (shouldFail) {
         return route.fulfill({
-          status: 500,
+          status: options.failureStatus ?? 500,
           contentType: "application/json",
           body: JSON.stringify({ error: "Operation failed" }),
         });
@@ -119,16 +123,15 @@ export async function setupApiMocks(
   });
 }
 
-function shouldFailOperation(url: string, failOperations?: string[]): boolean {
-  if (!failOperations) return false;
-
-  if (failOperations.includes("power") && url.includes("power")) return true;
-  if (failOperations.includes("temperature") && url.includes("temperature"))
-    return true;
-  if (failOperations.includes("auto") && url.includes("auto")) return true;
-  if (failOperations.includes("fan") && url.includes("fan")) return true;
-
-  return false;
+function shouldFailOperation(
+  name: string,
+  failOperations: string[] = [],
+): boolean {
+  return failOperations.some((operation) =>
+    operation === "power"
+      ? name === "power" || name.endsWith("/power")
+      : name.includes(operation),
+  );
 }
 
 /**

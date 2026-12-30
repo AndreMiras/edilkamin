@@ -9,7 +9,8 @@ const handler = async (
   res: NextApiResponse,
 ): Promise<void> => {
   const { params } = req.query;
-  const resource = API_URL + (Array.isArray(params) ? params : []).join("/");
+  const path = Array.isArray(params) ? params.join("/") : "";
+  const resource = API_URL + path;
   const { method, body } = req;
   const headers = {
     Authorization: req.headers.authorization || "",
@@ -22,6 +23,15 @@ const handler = async (
     : baseOptions;
   const response = await fetch(resource, options);
   const { status } = response;
+  // Command errors can be empty, HTML, or echo the device and command body.
+  // Preserve the HTTP status without passing those details to the browser.
+  if (status >= 400 && path === "mqtt/command") {
+    await response.body?.cancel();
+    res
+      .status(status)
+      .json({ error: `Device command failed (HTTP ${status})` });
+    return;
+  }
   const json = await response.json();
   res.status(status).json(json);
 };

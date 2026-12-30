@@ -2,7 +2,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { NextPage } from "next";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import PullToRefresh from "react-simple-pull-to-refresh";
 
@@ -64,6 +64,9 @@ const Stove: NextPage = () => {
   const {
     info,
     powerState,
+    powerPending,
+    alarm,
+    alarmUnavailable,
     temperature,
     powerLevel,
     isAuto,
@@ -88,14 +91,19 @@ const Stove: NextPage = () => {
   const [secondsSinceUpdate, setSecondsSinceUpdate] = useState<number>(0);
 
   // Track which accordion item is open
-  const [openAccordion, setOpenAccordion] = useState<string | undefined>(
-    undefined,
-  );
+  const [openAccordion, setOpenAccordion] = useState("");
+  const alarmHistoryTrigger = useRef<HTMLButtonElement>(null);
 
-  // Callback to open alarm history accordion from statistics
   const handleOpenAlarmHistory = useCallback(() => {
     setOpenAccordion("alarm-history");
+    alarmHistoryTrigger.current?.focus();
   }, []);
+
+  useEffect(() => {
+    if (!loading && router.asPath.endsWith("#alarm-history")) {
+      handleOpenAlarmHistory();
+    }
+  }, [loading, router.asPath, handleOpenAlarmHistory]);
 
   useEffect(() => {
     if (!lastUpdated) return;
@@ -182,6 +190,15 @@ const Stove: NextPage = () => {
             temperature={temperature}
             environmentTemperature={environmentTemperature}
             powerState={powerState}
+            powerPending={powerPending}
+            alarmUnavailable={alarmUnavailable}
+            alarm={
+              alarm && {
+                ...alarm,
+                onRefresh: refreshDeviceInfo,
+                history: handleOpenAlarmHistory,
+              }
+            }
             loading={loading}
             onTemperatureChange={onTemperatureChange}
             onPowerChange={onPowerChange}
@@ -332,8 +349,10 @@ const Stove: NextPage = () => {
                   <SoftwareInfo componentInfo={info?.component_info} />
                 </AccordionContent>
               </AccordionItem>
-              <AccordionItem value="alarm-history">
-                <AccordionTrigger>{t("alarmHistory.label")}</AccordionTrigger>
+              <AccordionItem value="alarm-history" id="alarm-history">
+                <AccordionTrigger ref={alarmHistoryTrigger}>
+                  {t("alarmHistory.label")}
+                </AccordionTrigger>
                 <AccordionContent>
                   {info && <AlarmHistory info={info} />}
                 </AccordionContent>

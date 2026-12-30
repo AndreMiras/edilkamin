@@ -1,12 +1,13 @@
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   AlarmCode,
-  AlarmDescriptions,
   AlarmsLogType,
   deriveAlarmHistory,
   DeviceInfoType,
 } from "edilkamin";
 import { useTranslation } from "react-i18next";
+
+import { getAlarmDescription } from "@/utils/alarms";
 
 interface AlarmHistoryProps {
   info: DeviceInfoType;
@@ -21,22 +22,12 @@ const formatTimestamp = (timestamp: number, locale: string): string => {
   });
 };
 
-const getAlarmDescription = (
-  alarmType: number,
-  t: (key: string, fallback?: { defaultValue: string }) => string,
-): string => {
-  const translationKey = `alarmHistory.alarms.${alarmType}`;
-  const fallbackDescription =
-    AlarmDescriptions[alarmType as AlarmCode] || `Unknown alarm (${alarmType})`;
-  return t(translationKey, { defaultValue: fallbackDescription });
-};
-
 const AlarmHistory = ({ info }: AlarmHistoryProps) => {
   const { t, i18n } = useTranslation("stove");
   const alarmLog: AlarmsLogType = deriveAlarmHistory(info);
 
   // Filter out NONE alarms and sort by timestamp (newest first)
-  const sortedAlarms = [...alarmLog.alarms]
+  const sortedAlarms = [...(alarmLog?.alarms ?? [])]
     .filter((alarm) => alarm.type !== AlarmCode.NONE)
     .sort((a, b) => b.timestamp - a.timestamp);
 

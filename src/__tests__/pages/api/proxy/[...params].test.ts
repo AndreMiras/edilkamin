@@ -176,6 +176,26 @@ describe("API Proxy Handler", () => {
     expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
   });
 
+  it.each([
+    null,
+    "<html>Gateway timeout</html>",
+    '{"mac_address":"aabbccddeeff"}',
+  ])(
+    "preserves command timeout status without forwarding upstream content: %s",
+    async (body) => {
+      mockFetch.mockResolvedValue(new Response(body, { status: 504 }));
+      const req = createMockReq(["mqtt", "command"], "PUT");
+      const res = createMockRes();
+
+      await handler(req as NextApiRequest, res as NextApiResponse);
+
+      expect(res.status).toHaveBeenCalledWith(504);
+      expect(res.json).toHaveBeenCalledWith({
+        error: "Device command failed (HTTP 504)",
+      });
+    },
+  );
+
   it("should handle non-array params parameter", async () => {
     mockFetch.mockResolvedValue({
       status: 200,

@@ -40,8 +40,18 @@
     "application": "Application",
     "bootloader": "Bootloader"
   },
+  "activeAlarm": {
+    "title": "{{phase}} · Alarme {{code}}",
+    "viewHistory": "Voir l’historique",
+    "lastReported": "Dernier relevé · Alarme {{code}}",
+    "statusUnavailable": "État des alarmes indisponible",
+    "unavailable": "État actuel indisponible. Consultez le panneau du poêle.",
+    "flameOut": "Vérifiez l’alimentation en granulés et le panneau du poêle avant de le rallumer.",
+    "checkPanel": "Consultez les instructions sur le panneau du poêle."
+  },
   "alarmHistory": {
     "label": "Historique des alarmes",
+    "unknown": "Alarme inconnue",
     "noAlarms": "Aucune alarme enregistrée",
     "totalCount": "{{count}} alarme(s) enregistrée(s)",
     "code": "Code",
@@ -49,7 +59,7 @@
       "0": "Aucune alarme",
       "1": "Blocage conduit/cheminée",
       "2": "Panne extracteur de fumée",
-      "3": "Réservoir de granulés vide",
+      "3": "Flamme éteinte",
       "4": "Échec d'allumage",
       "5": "Alarme sans nom",
       "6": "Panne sonde température fumée",
@@ -138,8 +148,8 @@
     "deviceNotFound": "Appareil non trouvé",
     "deviceNotFoundBody": "L'adresse fournie (\"{{mac}}\") est invalide ou l'appareil n'est pas enregistré.",
     "couldntFetchInfo": "Impossible de récupérer les informations de l'appareil.",
-    "powerUpdateFailed": "Échec de mise à jour de l'alimentation",
-    "powerUpdateBody": "Impossible de modifier l'état d'alimentation. Veuillez réessayer.",
+    "powerUpdateFailed": "Changement d’état non confirmé",
+    "powerUpdateBody": "Vérifiez le panneau du poêle avant d’envoyer une autre commande.",
     "temperatureUpdateFailed": "Échec de mise à jour de la température",
     "temperatureUpdateBody": "Impossible de mettre à jour la température. Veuillez réessayer.",
     "powerLevelUpdateFailed": "Échec de mise à jour du niveau de puissance",

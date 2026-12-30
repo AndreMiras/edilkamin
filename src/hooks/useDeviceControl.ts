@@ -7,13 +7,21 @@ import {
   OLD_API_URL,
   OperationalPhase,
 } from "edilkamin";
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { useBluetooth } from "@/context/bluetooth";
 import { ErrorContext } from "@/context/error";
 import { useNetwork } from "@/context/network";
 import { TokenContext } from "@/context/token";
+import { AlarmReading, expiredAlarm, readAlarm } from "@/utils/alarms";
 import {
   readAutoMode,
   readFan1Speed,
@@ -77,6 +85,9 @@ const getPhaseTranslationKey = (
 export interface DeviceControlState {
   info: DeviceInfoType | null;
   powerState: boolean;
+  powerPending: boolean;
+  alarm: { code: number; stale: boolean } | undefined;
+  alarmUnavailable: boolean;
   temperature: number;
   powerLevel: number;
   isAuto: boolean;
@@ -105,7 +116,11 @@ export function useDeviceControl(
 ): DeviceControlState & DeviceControlHandlers {
   const { t } = useTranslation("stove");
   const [info, setInfo] = useState<DeviceInfoType | null>(null);
-  const [powerState, setPowerState] = useState(false);
+  const [alarmReading, setAlarmReading] = useState<AlarmReading>();
+  const [reportedPower, setReportedPower] = useState(false);
+  const [optimisticPower, setOptimisticPower] = useState<boolean>();
+  const [powerPending, setPowerPending] = useState(false);
+  const requests = useRef({ started: 0, applied: 0, powerPending: false });
   const [temperature, setTemperature] = useState<number>(0);
   const [powerLevel, setPowerLevelState] = useState<number>(1);
   const [isAuto, setIsAutoState] = useState<boolean>(false);
@@ -119,6 +134,51 @@ export function useDeviceControl(
   const { withRetry } = useTokenRefresh();
   const { connectionMode, bleDeviceId, isConnected } = useBluetooth();
   const { isOnline, reportOnline, reportOffline } = useNetwork();
+  const activeBleId =
+    connectionMode === "ble" && isConnected ? bleDeviceId : null;
+  const isBleMode = !!activeBleId;
+  const alarmUnavailable = !isOnline || !alarmReading?.expiresAt;
+  const alarm =
+    !isBleMode && alarmReading?.code
+      ? { code: alarmReading.code, stale: alarmUnavailable }
+      : undefined;
+
+  useEffect(() => {
+    setInfo(null);
+    setAlarmReading(undefined);
+    setReportedPower(false);
+    setOptimisticPower(undefined);
+    setPowerPending(false);
+    setLastUpdated(null);
+    setLoading(true);
+    return () => {
+      requests.current = { started: 0, applied: 0, powerPending: false };
+    };
+  }, [mac, activeBleId]);
+
+  // Ignore out-of-order results and requests from a previous stove/transport.
+  // A slow read can still finish while the next poll is outstanding.
+  const beginRead = useCallback(() => {
+    const current = requests.current;
+    const id = ++current.started;
+    return () => {
+      if (current !== requests.current || id < current.applied) return false;
+      current.applied = id;
+      return true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!alarmReading?.expiresAt) return;
+    const timer = setTimeout(
+      () =>
+        setAlarmReading((current) =>
+          current === alarmReading ? expiredAlarm(current) : current,
+        ),
+      alarmReading.expiresAt - Date.now(),
+    );
+    return () => clearTimeout(timer);
+  }, [alarmReading]);
 
   const baseUrl = isNativePlatform()
     ? process.env.NEXT_PUBLIC_USE_LEGACY_API === "true"
@@ -141,21 +201,30 @@ export function useDeviceControl(
   const fetchDeviceInfo = useCallback(async () => {
     if (!mac || !token) return;
 
+    const acceptRead = beginRead();
     try {
       const data = await withRetry(token, (t) => deviceInfo(t, mac));
+      if (!acceptRead()) return;
+      const receivedAt = new Date();
       setInfo(data);
-      setPowerState(data.status.commands.power);
+      setAlarmReading((previous) =>
+        readAlarm(data.status, receivedAt.getTime(), previous),
+      );
+      setReportedPower(data.status.commands.power);
+      setOptimisticPower(undefined);
       setTemperature(data.nvm.user_parameters.enviroment_1_temperature);
       setPowerLevelState(data.nvm.user_parameters.manual_power);
       setIsAutoState(data.nvm.user_parameters.is_auto);
       setFan1SpeedState(data.nvm.user_parameters.fan_1_ventilation);
       setFan2SpeedState(data.nvm.user_parameters.fan_2_ventilation);
       setFan3SpeedState(data.nvm.user_parameters.fan_3_ventilation);
-      setLastUpdated(new Date());
+      setLastUpdated(receivedAt);
       setLoading(false);
       // Successfully fetched - we're online
       reportOnline();
     } catch (error: unknown) {
+      if (!acceptRead()) return;
+      setAlarmReading(expiredAlarm);
       console.error(error);
       setLoading(false);
 
@@ -196,6 +265,7 @@ export function useDeviceControl(
     token,
     withRetry,
     deviceInfo,
+    beginRead,
     t,
     addError,
     reportOnline,
@@ -205,6 +275,7 @@ export function useDeviceControl(
   const fetchDeviceInfoBle = useCallback(async () => {
     if (!bleDeviceId || !isConnected) return;
 
+    const acceptRead = beginRead();
     try {
       const [power, temp, level, fan, auto] = await Promise.all([
         readPowerState(bleDeviceId),
@@ -214,7 +285,9 @@ export function useDeviceControl(
         readAutoMode(bleDeviceId),
       ]);
 
-      setPowerState(power);
+      if (!acceptRead()) return;
+      setReportedPower(power);
+      setOptimisticPower(undefined);
       setTemperature(temp);
       setPowerLevelState(level);
       setFan1SpeedState(fan);
@@ -222,6 +295,7 @@ export function useDeviceControl(
       setLastUpdated(new Date());
       setLoading(false);
     } catch (error) {
+      if (!acceptRead()) return;
       console.error("BLE fetch error:", error);
       addError({
         title: t("errors.couldntFetchInfo"),
@@ -230,15 +304,14 @@ export function useDeviceControl(
       });
       setLoading(false);
     }
-  }, [bleDeviceId, isConnected, t, addError]);
+  }, [bleDeviceId, isConnected, t, addError, beginRead]);
 
   useEffect(() => {
     if (!mac) return;
 
     // Choose fetch function and interval based on mode
-    const isBleMode = connectionMode === "ble" && isConnected && bleDeviceId;
     const fetchFn = isBleMode ? fetchDeviceInfoBle : fetchDeviceInfo;
-    const pollInterval = isBleMode ? 30 * 1000 : 10 * 1000; // 30s BLE, 10s Cloud
+    const pollInterval = isBleMode ? 30_000 : 10_000;
 
     // Skip if in BLE mode but not connected, or Cloud mode without token or offline
     if (isBleMode) {
@@ -272,48 +345,42 @@ export function useDeviceControl(
       clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [
-    mac,
-    token,
-    connectionMode,
-    isConnected,
-    bleDeviceId,
-    fetchDeviceInfo,
-    fetchDeviceInfoBle,
-    isOnline,
-  ]);
+  }, [mac, token, isBleMode, fetchDeviceInfo, fetchDeviceInfoBle, isOnline]);
 
   const refreshDeviceInfo = useCallback(async () => {
-    const isBleMode = connectionMode === "ble" && isConnected && bleDeviceId;
     if (isBleMode) {
       await fetchDeviceInfoBle();
     } else {
       await fetchDeviceInfo();
     }
-  }, [
-    connectionMode,
-    isConnected,
-    bleDeviceId,
-    fetchDeviceInfo,
-    fetchDeviceInfoBle,
-  ]);
+  }, [isBleMode, fetchDeviceInfo, fetchDeviceInfoBle]);
 
   const onPowerChange = async (value: number) => {
-    const previousState = powerState;
-    setPowerState(Boolean(value));
+    const current = requests.current;
+    if (current.powerPending || (value === 1 && alarm)) return;
+    current.powerPending = true;
+    setPowerPending(true);
+    setOptimisticPower(Boolean(value));
     try {
-      if (connectionMode === "ble" && bleDeviceId && isConnected) {
-        await setBtPower(bleDeviceId, Boolean(value));
+      if (activeBleId) {
+        await setBtPower(activeBleId, Boolean(value));
       } else {
         await withRetry(token!, (t) => setPower(t, mac!, value));
       }
     } catch (error) {
+      if (current !== requests.current) return;
       console.error(error);
+      // A poll may have reported ignition while the command was in flight.
+      // Fall back to the latest report, then read again without resending.
+      setOptimisticPower(undefined);
       addError({
         title: t("errors.powerUpdateFailed"),
         body: t("errors.powerUpdateBody"),
       });
-      setPowerState(previousState);
+      await refreshDeviceInfo();
+    } finally {
+      current.powerPending = false;
+      if (current === requests.current) setPowerPending(false);
     }
   };
 
@@ -409,7 +476,10 @@ export function useDeviceControl(
 
   return {
     info,
-    powerState,
+    powerState: optimisticPower ?? reportedPower,
+    powerPending,
+    alarm,
+    alarmUnavailable: !loading && !isBleMode && alarmUnavailable,
     temperature,
     powerLevel,
     isAuto,

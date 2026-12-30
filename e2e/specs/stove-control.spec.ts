@@ -115,6 +115,37 @@ test.describe("Stove Control Page", () => {
     // Pellet warning should be visible
     await expect(stovePage.pelletWarning).toBeVisible();
   });
+
+  test("opens alarm history from the dashboard and refreshes without starting the stove", async ({
+    page,
+  }) => {
+    const deviceInfo = {
+      power: false,
+      state: { operational_phase: 0, stove_state: 7, alarm_type: 3 },
+      alarms: [{ type: 3, timestamp: 1704067200 }],
+    };
+    await setupApiMocks(page, { deviceInfo });
+    const commands: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PUT") commands.push(request.url());
+    });
+
+    await page.goto("/");
+    const alarm = page.getByRole("alert").filter({ hasText: "Off · Alarm 3" });
+    await expect(alarm).toContainText("Flame went out");
+    const stovePage = new StovePage(page);
+    await expect(stovePage.powerButton).toHaveCount(0);
+    await page.getByRole("link", { name: "View history" }).click();
+    await expect(page.getByText("Code: 3")).toBeVisible();
+    await expect(alarm).toBeVisible();
+
+    deviceInfo.state.alarm_type = 0;
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(alarm).toHaveCount(0);
+    await expect(stovePage.powerButton).toBeEnabled();
+    await expect(page.getByText("Code: 3")).toBeVisible();
+    expect(commands).toHaveLength(0);
+  });
 });
 
 test.describe("Stove Control - Error Handling", () => {
@@ -131,5 +162,24 @@ test.describe("Stove Control - Error Handling", () => {
 
     // Should display an error message from the API response
     await expect(page.getByText(/unauthorized/i)).toBeVisible();
+  });
+
+  test("checks reported power after a timeout without inventing a stove alarm", async ({
+    page,
+  }) => {
+    await setupApiMocks(page, {
+      deviceInfo: { power: false },
+      failOperations: ["power"],
+      failureStatus: 504,
+    });
+    const stovePage = new StovePage(page);
+    await stovePage.gotoStove();
+    await expect(stovePage.powerButton).toBeEnabled();
+    const refresh = page.waitForRequest(/\/device\/[^/]+\/info$/);
+    await stovePage.togglePower();
+    await refresh;
+    await expect(page.getByText("Power change not confirmed")).toBeVisible();
+    await expect(page.getByText(/Alarm \d+/)).toHaveCount(0);
+    await expect(stovePage.powerButton).toHaveText("OFF");
   });
 });

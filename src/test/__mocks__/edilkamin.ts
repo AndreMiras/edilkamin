@@ -27,5 +27,7 @@ export {
   deriveAlarmHistory,
   deriveUsageAnalytics,
   type DeviceInfoType,
+  IgnitionSubPhase,
+  OperationalPhase,
   type UsageAnalyticsType,
 } from "../../../node_modules/edilkamin";

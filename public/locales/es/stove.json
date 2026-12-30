@@ -40,8 +40,18 @@
     "application": "Aplicación",
     "bootloader": "Bootloader"
   },
+  "activeAlarm": {
+    "title": "{{phase}} · Alarma {{code}}",
+    "viewHistory": "Ver historial",
+    "lastReported": "Última lectura · Alarma {{code}}",
+    "statusUnavailable": "Estado de las alarmas no disponible",
+    "unavailable": "El estado actual no está disponible. Consulta el panel de la estufa.",
+    "flameOut": "Comprueba el suministro de pellets y el panel de la estufa antes de volver a encenderla.",
+    "checkPanel": "Consulta las instrucciones en el panel de la estufa."
+  },
   "alarmHistory": {
     "label": "Historial de alarmas",
+    "unknown": "Alarma desconocida",
     "noAlarms": "No hay alarmas registradas",
     "totalCount": "{{count}} alarma(s) registrada(s)",
     "code": "Código",
@@ -49,7 +59,7 @@
       "0": "Sin alarma",
       "1": "Bloqueo de chimenea/conducto",
       "2": "Fallo del extractor de humos",
-      "3": "Depósito de pellets vacío",
+      "3": "Se apagó la llama",
       "4": "Fallo de encendido",
       "5": "Alarma sin nombre",
       "6": "Fallo de la sonda de temperatura de humos",
@@ -138,8 +148,8 @@
     "deviceNotFound": "Dispositivo no encontrado",
     "deviceNotFoundBody": "La dirección proporcionada (\"{{mac}}\") no es válida o el dispositivo no está registrado.",
     "couldntFetchInfo": "No se pudo obtener la información del dispositivo.",
-    "powerUpdateFailed": "Error al actualizar el estado de encendido",
-    "powerUpdateBody": "No se pudo cambiar el estado de encendido. Por favor, inténtelo de nuevo.",
+    "powerUpdateFailed": "Cambio de estado sin confirmar",
+    "powerUpdateBody": "Comprueba el panel de la estufa antes de enviar otra orden.",
     "temperatureUpdateFailed": "Error al actualizar la temperatura",
     "temperatureUpdateBody": "No se pudo actualizar la temperatura. Por favor, inténtelo de nuevo.",
     "powerLevelUpdateFailed": "Error al actualizar el nivel de potencia",

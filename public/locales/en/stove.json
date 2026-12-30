@@ -39,8 +39,18 @@
     "application": "Application",
     "bootloader": "Bootloader"
   },
+  "activeAlarm": {
+    "title": "{{phase}} · Alarm {{code}}",
+    "viewHistory": "View history",
+    "lastReported": "Last report · Alarm {{code}}",
+    "statusUnavailable": "Alarm status unavailable",
+    "unavailable": "Live status is unavailable. Check the stove panel.",
+    "flameOut": "Check the pellet supply and the stove panel before restarting.",
+    "checkPanel": "Check the stove panel for instructions."
+  },
   "alarmHistory": {
     "label": "Alarm History",
+    "unknown": "Unknown alarm",
     "noAlarms": "No alarms recorded",
     "totalCount": "{{count}} alarm(s) recorded",
     "code": "Code",
@@ -48,7 +58,7 @@
       "0": "No alarm",
       "1": "Flue/chimney blockage",
       "2": "Smoke extractor motor failure",
-      "3": "Pellet tank empty",
+      "3": "Flame went out",
       "4": "Ignition failure",
       "5": "Unnamed alarm",
       "6": "Smoke temperature probe failure",
@@ -139,8 +149,8 @@
     "deviceNotFound": "Device not found",
     "deviceNotFoundBody": "The address provided (\"{{mac}}\") is invalid or the device is not registered.",
     "couldntFetchInfo": "Couldn't fetch device info.",
-    "powerUpdateFailed": "Power State Update Failed",
-    "powerUpdateBody": "Unable to change the power state. Please try again.",
+    "powerUpdateFailed": "Power change not confirmed",
+    "powerUpdateBody": "Check the stove panel before sending another command.",
     "temperatureUpdateFailed": "Temperature Update Failed",
     "temperatureUpdateBody": "Unable to update the temperature. Please try again.",
     "powerLevelUpdateFailed": "Power Level Update Failed",
